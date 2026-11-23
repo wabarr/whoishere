@@ -13,6 +13,7 @@ from django.shortcuts import redirect, render
 from django.contrib.auth.decorators import login_not_required
 #note we need the method_decorator to use login_not_required decorator with class based views
 from django.utils.decorators import method_decorator
+from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.contrib.auth import login
 
 
@@ -21,8 +22,9 @@ from django.contrib.auth import login
 #    URL = forms.URLField(label="URL", max_length=500)
 
 
-class QRView(TemplateView):
+class QRView(PermissionRequiredMixin, TemplateView):
     template_name = "whoishere/qr.html"
+    permission_required = "whoishere.add_attendancepoll"
 
     def get_context_data(self, *args, **kwargs):
         context = super(QRView, self).get_context_data(*args, **kwargs)
@@ -128,8 +130,9 @@ class SuccessView(TemplateView):
 class SplashView(TemplateView):
     template_name = "whoishere/splash.html"
 
-class AttendancePollList(ListView):
+class AttendancePollList(PermissionRequiredMixin, ListView):
     template_name = "whoishere/attendancepoll_list.html"
+    permission_required = "whoishere.add_attendancepoll"
     queryset = AttendancePoll.objects.all()#to be filtered in template
 
     def get_context_data(self, **kwargs):
@@ -142,13 +145,15 @@ class AttendancePollList(ListView):
         context["active_poll_count"] = count
         return context
 
-class AttendancePollCreate(CreateView):
+class AttendancePollCreate(PermissionRequiredMixin, CreateView):
     model = AttendancePoll
     success_url = "/attendance-polls"
+    permission_required = "whoishere.add_attendancepoll"
     form_class = modelform_factory(model=AttendancePoll, fields=["course", "starts", "expires"])
 
-class CheckinList(ListView):
+class CheckinList(PermissionRequiredMixin, ListView):
     template_name = "whoishere/checkin_list.html"
+    permission_required = "whoishere.add_attendancepoll"
     #the queryset gets attendance poll objects, rather than checkins, to simplify grouping by attendance poll in template logic
     queryset = AttendancePoll.objects.all()
 

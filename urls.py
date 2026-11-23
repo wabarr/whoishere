@@ -20,14 +20,14 @@ from whoishere.admin import checkinAdminSite, admin
 from django.urls import path
 
 urlpatterns = [
-    path('success/', SuccessView.as_view()),
+    path('success/', SuccessView.as_view(), name='success'),
     path("accounts/login/", login_view, name="login"),
-    path('checkins/', CheckinList.as_view()),
+    path('checkins/', CheckinList.as_view(), name='checkin-list'),
     path('checkin/<slug:slug>/', CheckinView.as_view(), name="checkin-view"),
-    path('attendance-polls/', AttendancePollList.as_view()),
-    path('qr/<slug:slug>', QRView.as_view()),
-    path('create-poll/', AttendancePollCreate.as_view()),
+    path('attendance-polls/', AttendancePollList.as_view(), name='attendance-poll-list'),
+    path('qr/<slug:slug>', QRView.as_view(), name='qr'),
+    path('create-poll/', AttendancePollCreate.as_view(), name='create-poll'),
     path('admin/', checkinAdminSite.urls),
     path('su/',admin.site.urls),
-    path('', SplashView.as_view()),
+    path('', SplashView.as_view(), name='splash'),
 ]
