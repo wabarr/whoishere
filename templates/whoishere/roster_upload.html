@@ -1,0 +1,61 @@
+{% extends "whoishere/base.html" %}
+
+{% block content %}
+    <h3 style="padding-top: 10px;">Roster for {{ course }}</h3>
+
+    {% if plan %}
+    <p>Nothing has been saved yet. Check this over, then save.</p>
+
+    {% if problems %}
+        <h4>Skipped rows</h4>
+        <ul>{% for problem in problems %}<li>{{ problem }}</li>{% endfor %}</ul>
+    {% endif %}
+
+    <form method="post">
+        {% csrf_token %}
+        <textarea name="csv_text" hidden>
+{{ csv_text }}</textarea>
+
+        {% if plan.username_changes %}
+        <h4>Is this the same student?</h4>
+        <p>These names are already on the roster with a different username. Leave the box ticked to update that student, or untick it to add a second student.</p>
+        {% for entry, row in plan.username_changes %}
+            <div><label>
+                <input type="checkbox" name="same_student" value="{{ entry.pk }}" checked>
+                {{ row.first_name }} {{ row.last_name }}: {{ entry.username }} becomes {{ row.username }}
+            </label></div>
+        {% endfor %}
+        {% endif %}
+
+        {% if plan.not_in_file %}
+        <h4>On the roster but not in this file</h4>
+        <p>These students will be kept. If someone dropped the class, you can delete them in the admin.</p>
+        <ul>{% for entry in plan.not_in_file %}<li>{{ entry }}</li>{% endfor %}</ul>
+        {% endif %}
+
+        <h4>{{ rows|length }} student{{ rows|length|pluralize }} in this file ({{ plan.new|length }} new)</h4>
+        <table class="table table-sm">
+            <thead><tr><th>Last name</th><th>First name</th><th>Username</th><th>Read as</th></tr></thead>
+            <tbody>
+            {% for row in rows %}
+                <tr{% if row.warning %} class="table-warning"{% endif %}>
+                    <td>{{ row.last_name }}</td>
+                    <td>{{ row.first_name }}</td>
+                    <td>{{ row.username }}</td>
+                    <td>{{ row.kind }}{% if row.warning %}. {{ row.warning }}{% endif %}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        <input type="submit" name="confirm" value="Save roster">
+        <a href="{% url 'roster-upload' course.pk %}">Choose a different file</a>
+    </form>
+    {% else %}
+    {% if roster_error %}<ul class="errorlist"><li>{{ roster_error }}</li></ul>{% endif %}
+    <form method="post" enctype="multipart/form-data">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <input type="submit" value="Preview">
+    </form>
+    {% endif %}
+{% endblock %}

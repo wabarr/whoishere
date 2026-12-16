@@ -1,15 +1,20 @@
-from whoishere.models import Checkin, AttendancePoll
+from whoishere.models import Checkin, AttendancePoll, Course, RosterEntry, GWID_validator
+from whoishere.roster import (RosterError, apply_import, find_matches, normalize_identifier,
+                              parse_roster, plan_import)
+from django.db import IntegrityError, transaction
+from django.db.models import Count, Exists, OuterRef
+from django.views import View
+from django.utils.functional import cached_property
 from django.views.generic.edit import CreateView
 from django.views.generic import TemplateView, ListView
 from django import forms
 import qrcode
 import qrcode.image.svg
-from django.utils.timezone import now
 from django.urls import reverse
 from django.core.exceptions import ValidationError, ObjectDoesNotExist
 from django.forms import modelform_factory
 from django.contrib.auth.forms import AuthenticationForm
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.contrib.auth.decorators import login_not_required
 #note we need the method_decorator to use login_not_required decorator with class based views
 from django.utils.decorators import method_decorator
@@ -53,78 +58,151 @@ class QRView(PermissionRequiredMixin, TemplateView):
 
         return context
 
+ALREADY_CHECKED_IN = "That student is already checked in for this attendance poll."
+
 class CheckinModelForm(forms.ModelForm):
+    """Checks a student in by matching what they type against the course roster.
+
+    Either the GWID or the email handle is enough, because the roster only has one
+    of them for each student. Names are only asked for when there's no match.
+    """
+    #plain CharFields so that clean_ methods can tidy up the value before it's validated
+    gw_email_handle = forms.CharField(max_length=100, widget=forms.TextInput(
+        attrs={'placeholder': 'part before @gwu.edu', 'autocapitalize': 'none', 'autocorrect': 'off'}))
+    GWID = forms.CharField(label="GWID", max_length=30, widget=forms.TextInput(
+        attrs={'placeholder': 'e.g. G12345678', 'autocorrect': 'off'}))
+    #set by the "submit for review" version of the form
+    review = forms.BooleanField(required=False, widget=forms.HiddenInput())
+
     class Meta:
         model = Checkin
-        fields = "__all__"
+        fields = ["student_first_name", "student_last_name", "gw_email_handle", "GWID"]
         widgets = {
-            'attendance_poll': forms.HiddenInput(),
             'student_last_name': forms.TextInput(attrs={'placeholder': 'your last name'}),
             'student_first_name': forms.TextInput(attrs={'placeholder': 'your first name'}),
-            'gw_email_handle': forms.TextInput(attrs={'placeholder': 'GW email handle (part before @gwu.edu)'}),
-            'GWID': forms.TextInput(attrs={'placeholder': 'GWID (e.g. G12345678)'})
         }
 
+    def __init__(self, *args, poll, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.poll = poll
+        self.instance.attendance_poll = poll
+        self.has_roster = poll.course.roster.exists()
+        #names are needed when there's no roster to get them from
+        self.ask_for_names = not self.has_roster or bool(self.data.get("review"))
+        self.fields["student_first_name"].required = False
+        self.fields["student_last_name"].required = False
+
+    def clean_gw_email_handle(self):
+        handle = normalize_identifier(self.cleaned_data["gw_email_handle"])
+        if not handle:
+            raise ValidationError("Enter the part of your GW email address before @gwu.edu")
+        return handle
+
+    def clean_GWID(self):
+        GWID = normalize_identifier(self.cleaned_data["GWID"])
+        GWID_validator(GWID)
+        return GWID
+
     def clean(self):
-        cleaned_data = super(CheckinModelForm, self).clean()
-        try:
-            ob = AttendancePoll.objects.get(pk=cleaned_data["attendance_poll"].pk)
-            if ob.expires > now() and ob.starts < now():
-                return cleaned_data
-            else:
-                raise ValidationError("I can't check you in because this attendance poll is not currently open.")
-        except ObjectDoesNotExist:
-            raise ValidationError("Sorry, I can't check you in for an attendance poll that doesn't exist.")
+        cleaned_data = super().clean()
+        if not self.poll.is_active():
+            raise ValidationError("I can't check you in because this attendance poll is not currently open.")
+        if "GWID" not in cleaned_data or "gw_email_handle" not in cleaned_data:
+            return cleaned_data
+
+        matches = find_matches(self.poll.course, cleaned_data["GWID"], cleaned_data["gw_email_handle"])
+        if len(matches) == 1:
+            entry = matches[0]
+            if self.poll.checkin_set.filter(roster_entry=entry).exists():
+                raise ValidationError(ALREADY_CHECKED_IN)
+            self.instance.roster_entry = entry
+            cleaned_data["student_first_name"] = entry.first_name
+            cleaned_data["student_last_name"] = entry.last_name
+            return cleaned_data
+
+        if not self.ask_for_names:
+            self.ask_for_names = True
+            if matches:
+                raise ValidationError("Your GWID and email handle belong to two different people on the roster. Check both for typos and try again.")
+            raise ValidationError("That doesn't match the class roster. Check your GWID and email handle for typos and try again.")
+
+        for name in ("student_first_name", "student_last_name"):
+            if not cleaned_data.get(name):
+                self.add_error(name, "This field is required.")
+        if self.poll.checkin_set.filter(roster_entry=None, GWID=cleaned_data["GWID"]).exists():
+            raise ValidationError(ALREADY_CHECKED_IN)
+        return cleaned_data
 
 @method_decorator(login_not_required, name='dispatch')
 class CheckinView(CreateView):
     model = Checkin
     success_url = "/success/"
     form_class = CheckinModelForm
+    remembered_fields = ["student_last_name", "student_first_name", "GWID", "gw_email_handle"]
+
+    @cached_property
+    def poll(self):
+        return get_object_or_404(AttendancePoll, slug=self.kwargs["slug"])
+
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), "poll": self.poll}
 
     def get_initial(self):
         initial = super(CheckinView, self).get_initial()
-        pollObject = AttendancePoll.objects.get(slug=self.kwargs["slug"])
-
-        try:
-            initial["student_last_name"] = self.request.session.get("student_last_name")
-        except:
-            pass
-
-        try:
-            initial["student_first_name"] = self.request.session.get("student_first_name")
-        except:
-            pass
-
-        try:
-            initial["GWID"] = self.request.session.get("GWID")
-        except:
-            pass
-
-        try:
-            initial["gw_email_handle"] = self.request.session.get("gw_email_handle")
-        except:
-            pass
-
-        initial["attendance_poll"] = pollObject.pk
+        for field in self.remembered_fields:
+            initial[field] = self.request.session.get(field)
         return initial
 
     def get_context_data(self, **kwargs):
-        context = super(CheckinView, self).get_context_data()
-        context["pollObject"] = AttendancePoll.objects.get(slug=self.kwargs["slug"])
+        context = super(CheckinView, self).get_context_data(**kwargs)
+        context["pollObject"] = self.poll
         return context
 
-    def get_success_url(self):
-        self.request.session["student_last_name"] = self.object.student_last_name
-        self.request.session["student_first_name"] = self.object.student_first_name
-        self.request.session["GWID"] = self.object.GWID
-        self.request.session["gw_email_handle"] = self.object.gw_email_handle
-        self.request.session["last_poll_participated"] = self.object.attendance_poll.id
-        return super(CheckinView, self).get_success_url()
+    def form_valid(self, form):
+        try:
+            with transaction.atomic():
+                self.object = form.save()
+        except IntegrityError:
+            #the same student checked in twice at the same moment
+            self.object = None
+            form.add_error(None, ALREADY_CHECKED_IN)
+            return self.form_invalid(form)
+
+        session = self.request.session
+        #don't remember details that might be a typo
+        if self.object.roster_entry or not form.has_roster:
+            for field in self.remembered_fields:
+                session[field] = getattr(self.object, field)
+        session["last_poll_participated"] = self.poll.id
+        session["last_checkin"] = self.object.pk
+        return redirect(self.get_success_url())
 
 @method_decorator(login_not_required, name='dispatch')
 class SuccessView(TemplateView):
     template_name = 'whoishere/success.html'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        checkin = Checkin.objects.filter(pk=self.request.session.get("last_checkin")).first()
+        if checkin:
+            context["checkin"] = checkin
+            context["needs_review"] = not checkin.roster_entry and checkin.attendance_poll.course.roster.exists()
+        return context
+
+@method_decorator(login_not_required, name='dispatch')
+class UndoCheckinView(View):
+    """Lets someone who was matched to the wrong student take back the check-in they just made"""
+    http_method_names = ["post"]
+
+    def post(self, request):
+        checkin = Checkin.objects.filter(pk=request.session.get("last_checkin")).first()
+        if not checkin or not checkin.attendance_poll.is_active():
+            return redirect("success")
+        slug = checkin.attendance_poll.slug
+        checkin.delete()
+        for key in CheckinView.remembered_fields + ["last_poll_participated", "last_checkin"]:
+            request.session.pop(key, None)
+        return redirect("checkin-view", slug=slug)
 
 @method_decorator(login_not_required, name='dispatch')
 class SplashView(TemplateView):
@@ -156,6 +234,65 @@ class CheckinList(PermissionRequiredMixin, ListView):
     permission_required = "whoishere.add_attendancepoll"
     #the queryset gets attendance poll objects, rather than checkins, to simplify grouping by attendance poll in template logic
     queryset = AttendancePoll.objects.all()
+
+class RosterList(PermissionRequiredMixin, ListView):
+    template_name = "whoishere/roster_list.html"
+    permission_required = "whoishere.add_attendancepoll"
+
+    def get_queryset(self):
+        return Course.objects.annotate(student_count=Count("roster")).order_by("-year", "semester", "course_number")
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["review_count"] = Checkin.objects.filter(
+            Exists(RosterEntry.objects.filter(course=OuterRef("attendance_poll__course"))), roster_entry=None).count()
+        return context
+
+class RosterUploadForm(forms.Form):
+    file = forms.FileField(label="Roster CSV", help_text="Needs the columns Last Name, First Name and Username. Any other columns are ignored.")
+
+    def clean_file(self):
+        #the file is only ever read here, never saved to storage
+        file = self.cleaned_data["file"]
+        if file.size > 1024 * 1024:
+            raise ValidationError("That file is too big to be a class roster.")
+        data = file.read()
+        try:
+            return data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            return data.decode("cp1252", errors="replace")
+
+class RosterUploadView(PermissionRequiredMixin, View):
+    """Upload a roster, see what would change, then confirm"""
+    template_name = "whoishere/roster_upload.html"
+    permission_required = "whoishere.add_attendancepoll"
+
+    def get(self, request, pk):
+        course = get_object_or_404(Course, pk=pk)
+        return render(request, self.template_name, {"course": course, "form": RosterUploadForm()})
+
+    def post(self, request, pk):
+        course = get_object_or_404(Course, pk=pk)
+        confirming = "confirm" in request.POST
+        if confirming:
+            form, text = RosterUploadForm(), request.POST.get("csv_text", "")
+        else:
+            form = RosterUploadForm(request.POST, request.FILES)
+            text = form.cleaned_data["file"] if form.is_valid() else None
+
+        context = {"course": course, "form": form}
+        if text is not None:
+            try:
+                rows, problems = parse_roster(text)
+            except RosterError as error:
+                context["roster_error"] = str(error)
+            else:
+                if confirming:
+                    same_student_ids = {int(i) for i in request.POST.getlist("same_student") if i.isdecimal()}
+                    apply_import(course, rows, same_student_ids)
+                    return redirect("roster-list")
+                context.update(rows=rows, problems=problems, plan=plan_import(course, rows), csv_text=text)
+        return render(request, self.template_name, context)
 
 #apply directly to the function based login view
 @login_not_required

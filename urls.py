@@ -1,5 +1,6 @@
 from whoishere.views import (QRView, CheckinView, SuccessView, SplashView,
-                             AttendancePollList, AttendancePollCreate, CheckinList, login_view)
+                             AttendancePollList, AttendancePollCreate, CheckinList, login_view,
+                             UndoCheckinView, RosterList, RosterUploadView)
 """
 URL configuration for whoishere project.
 
@@ -24,6 +25,9 @@ urlpatterns = [
     path("accounts/login/", login_view, name="login"),
     path('checkins/', CheckinList.as_view(), name='checkin-list'),
     path('checkin/<slug:slug>/', CheckinView.as_view(), name="checkin-view"),
+    path('undo-checkin/', UndoCheckinView.as_view(), name='undo-checkin'),
+    path('rosters/', RosterList.as_view(), name='roster-list'),
+    path('rosters/<int:pk>/upload/', RosterUploadView.as_view(), name='roster-upload'),
     path('attendance-polls/', AttendancePollList.as_view(), name='attendance-poll-list'),
     path('qr/<slug:slug>', QRView.as_view(), name='qr'),
     path('create-poll/', AttendancePollCreate.as_view(), name='create-poll'),

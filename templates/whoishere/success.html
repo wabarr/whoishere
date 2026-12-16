@@ -3,8 +3,22 @@
 {% block content %}
         <div class="row">
             <div class="col">
+                {% if needs_review %}
+                <h3>Submitted for review</h3>
+                <p>You weren't found on the class roster, so your instructor will check this one.</p>
+                {% elif checkin %}
+                <h3>Checked in as {{ checkin.student_first_name }}</h3>
+                <p>You have marked yourself as present!</p>
+                {% else %}
                 <h3>Congrats!</h3>
                 <p>You have marked yourself as present!</p>
+                {% endif %}
+                {% if checkin.attendance_poll.is_active %}
+                <form action="{% url 'undo-checkin' %}" method="post">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-link p-0">{% if needs_review %}Made a mistake? Start over{% else %}Not you? Undo and try again{% endif %}</button>
+                </form>
+                {% endif %}
             </div>
         </div>
 {% endblock %}

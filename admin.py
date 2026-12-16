@@ -1,5 +1,5 @@
 from django.contrib import admin
-from whoishere.models import Course, Checkin, AttendancePoll
+from whoishere.models import Course, Checkin, AttendancePoll, RosterEntry
 import csv
 from django.http import HttpResponse
 
@@ -7,13 +7,45 @@ class CourseAdmin(admin.ModelAdmin):
     fields = ["nickname", "instructor", "semester", "year", "subject_code", "course_number"]
 
 
+class RosterStatusFilter(admin.SimpleListFilter):
+    title = "roster match"
+    parameter_name = "roster_status"
+
+    def lookups(self, request, model_admin):
+        return [("review", "Needs review"), ("matched", "Matched"), ("no_roster", "Course has no roster")]
+
+    def queryset(self, request, queryset):
+        with_roster = RosterEntry.objects.values("course")
+        if self.value() == "review":
+            return queryset.filter(roster_entry=None, attendance_poll__course__in=with_roster)
+        if self.value() == "matched":
+            return queryset.exclude(roster_entry=None)
+        if self.value() == "no_roster":
+            return queryset.filter(roster_entry=None).exclude(attendance_poll__course__in=with_roster)
+        return queryset
+
+
+class RosterEntryAdmin(admin.ModelAdmin):
+    list_display = ["last_name", "first_name", "username", "course"]
+    list_filter = ["course"]
+    search_fields = ["last_name", "first_name", "username"]
+
+
 class CheckinAdmin(admin.ModelAdmin):
-    fields = ["timestamp", "attendance_poll", "student_last_name", "student_first_name", "gw_email_handle", "GWID"]
+    fields = ["timestamp", "attendance_poll", "roster_entry", "student_last_name", "student_first_name", "gw_email_handle", "GWID"]
     readonly_fields = ["timestamp"]
     list_display = fields
-    list_filter = ["attendance_poll__course__year", "attendance_poll__course__semester","attendance_poll__course__nickname"]
+    list_filter = [RosterStatusFilter, "attendance_poll__course__year", "attendance_poll__course__semester","attendance_poll__course__nickname"]
     search_fields = ["student_last_name", "student_first_name", "gw_email_handle", "GWID"]
     actions = ["export_as_csv"]
+    list_select_related = ["attendance_poll__course", "roster_entry"]
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        #only offer students from the roster of the course this check-in is for
+        if obj and "roster_entry" in form.base_fields:
+            form.base_fields["roster_entry"].queryset = obj.attendance_poll.course.roster.all()
+        return form
 
     def export_as_csv(self, request, queryset):
         meta = self.model._meta
@@ -42,3 +74,4 @@ checkinAdminSite = CheckinAdminSite(name='checkin-admin')
 checkinAdminSite.register(Course, CourseAdmin)
 checkinAdminSite.register(Checkin, CheckinAdmin)
 checkinAdminSite.register(AttendancePoll, AttendanceCheckAdmin)
+checkinAdminSite.register(RosterEntry, RosterEntryAdmin)

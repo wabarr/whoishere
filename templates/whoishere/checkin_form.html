@@ -20,37 +20,38 @@
                     </div>
                 </div>
             {% endif %}
-            <div class="row justify-content-start">
-                <div class="col-sm-3">First Name</div>
-                <div class="col-sm-3">Last Name</div>
-            </div>
-            <div class="row justify-content-start">
-                <div class="col-sm-3">
-                    {{ form.student_first_name.errors }}
-                    {{ form.student_first_name }}
-                </div>
-                <div class="col-sm-3">
-                    {{ form.student_last_name.errors }}
-                    {{ form.student_last_name }}
-                </div>
-            </div>
             <div class="row justify-content-start" style="padding-top:15px;">
-                <div class="col-sm-3">Email handle</div>
-                <div class="col-sm-3">GWID</div>
-            </div>
-            <div class="row justify-content-start">
                 <div class="col-sm-3">
+                    <label for="{{ form.gw_email_handle.id_for_label }}">Email handle</label>
                     {{ form.gw_email_handle.errors }}
-                    {{ form.gw_email_handle }}
+                    <div>{{ form.gw_email_handle }}</div>
                 </div>
                 <div class="col-sm-3">
+                    <label for="{{ form.GWID.id_for_label }}">GWID</label>
                     {{ form.GWID.errors }}
-                    {{ form.GWID }}
+                    <div>{{ form.GWID }}</div>
                 </div>
             </div>
-            <div class="row">
+            {% if form.ask_for_names %}
+            {% if form.has_roster %}
+            <p style="padding-top:15px;">Still not working? Add your name and submit anyway. Your instructor will review it.</p>
+            <input type="hidden" name="review" value="1">
+            {% endif %}
+            <div class="row justify-content-start" style="padding-top:15px;">
+                <div class="col-sm-3">
+                    <label for="{{ form.student_first_name.id_for_label }}">First Name</label>
+                    {{ form.student_first_name.errors }}
+                    <div>{{ form.student_first_name }}</div>
+                </div>
+                <div class="col-sm-3">
+                    <label for="{{ form.student_last_name.id_for_label }}">Last Name</label>
+                    {{ form.student_last_name.errors }}
+                    <div>{{ form.student_last_name }}</div>
+                </div>
+            </div>
+            {% endif %}
+            <div class="row" style="padding-top:15px;">
                 <div class="col">
-                    {{ form.attendance_poll }}
                     <input type="submit" value="Check in"/>
                 </div>
             </div>
