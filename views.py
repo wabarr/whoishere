@@ -22,6 +22,7 @@ from django.contrib.auth.decorators import login_not_required
 from django.utils.decorators import method_decorator
 from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.contrib.auth import login
+from django.contrib import messages
 
 
 
@@ -301,7 +302,12 @@ class RosterUploadView(PermissionRequiredMixin, View):
             else:
                 if confirming:
                     same_student_ids = {int(i) for i in request.POST.getlist("same_student") if i.isdecimal()}
-                    apply_import(course, rows, same_student_ids)
+                    linked, remaining = apply_import(course, rows, same_student_ids)
+                    message = "Roster saved for {}.".format(course)
+                    if linked or remaining:
+                        message += " Linked {} earlier check-in{}, {} still need{} review.".format(
+                            linked, "" if linked == 1 else "s", remaining, "s" if remaining == 1 else "")
+                    messages.success(request, message)
                     return redirect("roster-list")
                 context.update(rows=rows, problems=problems, plan=plan_import(course, rows), csv_text=text)
         return render(request, self.template_name, context)

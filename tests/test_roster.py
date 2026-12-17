@@ -203,6 +203,42 @@ class InstructorTests(RosterTestCase):
         self.client.post(self.url, {"confirm": "1", "csv_text": "First Name,Last Name,Username\nSam,Sample,G22222222\n"})
         self.assertEqual(self.course.roster.filter(last_name="Sample").count(), 2)
 
+    def test_upload_links_earlier_checkins(self):
+        def add(GWID, handle, poll=None, **extra):
+            return Checkin.objects.create(attendance_poll=poll or self.poll, GWID=GWID, gw_email_handle=handle, **extra)
+        other_poll = self.open_poll(Course.objects.create(semester="Fall", year=2050, course_number=7000))
+        second_poll = self.open_poll(self.course)
+        by_handle = add("G33333333", "Newbie ", student_first_name="Typed")
+        by_gwid = add("G44444444", "whatever")
+        next_day = add("G33333334", "newbie", poll=second_poll)
+        already_linked = add("G11111111", "mexample", roster_entry=self.maria)
+        left_alone = [
+            add("G55555555", "newbie"),             #Newbie is already checked in for this poll
+            add("G44444444", "newbie", poll=second_poll),  #two different students
+            add("G66666666", "nobody"),             #nobody on the roster
+            add("G33333333", "newbie", poll=other_poll),   #a different course
+        ]
+        text = ROSTER + "New,Bie,newbie\nFour,Student,G44444444\n"
+        self.preview(text)
+        self.assertEqual(Checkin.objects.exclude(roster_entry=None).count(), 1)  #preview links nothing
+        response = self.client.post(self.url, {"confirm": "1", "csv_text": text}, follow=True)
+        self.assertContains(response, "Linked 3 earlier check-ins, 3 still need review.")
+
+        newbie = self.course.roster.get(username="newbie")
+        for checkin, username in ((by_handle, "newbie"), (by_gwid, "G44444444"), (next_day, "newbie"), (already_linked, "G11111111")):
+            checkin.refresh_from_db()
+            self.assertEqual(checkin.roster_entry.username, username)
+        self.assertEqual(newbie.checkin_set.count(), 2)
+        by_handle.refresh_from_db()
+        self.assertEqual((by_handle.student_first_name, by_handle.gw_email_handle), ("Typed", "Newbie "))
+        for checkin in left_alone:
+            checkin.refresh_from_db()
+            self.assertIsNone(checkin.roster_entry)
+
+        #uploading the same file again changes nothing
+        response = self.client.post(self.url, {"confirm": "1", "csv_text": text}, follow=True)
+        self.assertContains(response, "Linked 0 earlier check-ins, 3 still need review.")
+
     def test_bad_file(self):
         self.assertContains(self.preview("a,b\n1,2\n"), "missing these columns")
 

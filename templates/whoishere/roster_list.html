@@ -2,6 +2,7 @@
 
 {% block content %}
     <h3 style="padding-top: 10px;">Class rosters</h3>
+    {% for message in messages %}<div class="alert alert-success">{{ message }}</div>{% endfor %}
     {% if review_count %}
         <p><a href="{% url 'checkin-admin:whoishere_checkin_changelist' %}?roster_status=review">{{ review_count }} check-in{{ review_count|pluralize }} to review</a></p>
     {% endif %}

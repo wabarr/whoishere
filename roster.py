@@ -115,7 +115,10 @@ def plan_import(course, rows):
 
 
 def apply_import(course, rows, same_student_ids=()):
-    """Save rows. same_student_ids are entries whose username change was confirmed."""
+    """Save rows, then link earlier check-ins. Returns the counts from link_checkins.
+
+    same_student_ids are entries whose username change was confirmed.
+    """
     from django.db import transaction
     from whoishere.models import RosterEntry
 
@@ -137,6 +140,32 @@ def apply_import(course, rows, same_student_ids=()):
             RosterEntry.objects.create(
                 course=course, first_name=row["first_name"],
                 last_name=row["last_name"], username=row["username"])
+        return link_checkins(course)
+
+
+def link_checkins(course):
+    """Match a course's unmatched check-ins to its roster, by the same rule as the check-in form.
+
+    Returns (number linked, number still unmatched). What the student typed is kept.
+    """
+    from whoishere.models import Checkin
+
+    by_username = {entry.username: entry for entry in course.roster.all()}
+    checkins = Checkin.objects.filter(attendance_poll__course=course)
+    taken = set(checkins.exclude(roster_entry=None).values_list("attendance_poll_id", "roster_entry_id"))
+    linked = remaining = 0
+    for checkin in checkins.filter(roster_entry=None).order_by("timestamp", "pk"):
+        typed = {normalize_identifier(checkin.GWID), normalize_identifier(checkin.gw_email_handle)}
+        matches = [by_username[username] for username in typed if username in by_username]
+        #leave it for review if it's ambiguous or the student is already checked in for that poll
+        if len(matches) != 1 or (checkin.attendance_poll_id, matches[0].pk) in taken:
+            remaining += 1
+            continue
+        checkin.roster_entry = matches[0]
+        checkin.save(update_fields=["roster_entry"])
+        taken.add((checkin.attendance_poll_id, matches[0].pk))
+        linked += 1
+    return linked, remaining
 
 
 def find_matches(course, GWID, email_handle):
