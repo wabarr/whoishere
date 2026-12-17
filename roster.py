@@ -6,8 +6,10 @@ student's GWID for some students and their email handle for others.
 import csv
 import io
 import re
+from zoneinfo import ZoneInfo
 
 REQUIRED_COLUMNS = ("Last Name", "First Name", "Username")
+CLASS_TIME_ZONE = ZoneInfo("America/New_York")
 GWID_PATTERN = re.compile(r"^G[0-9]{8}$")
 
 
@@ -166,6 +168,31 @@ def link_checkins(course):
         taken.add((checkin.attendance_poll_id, matches[0].pk))
         linked += 1
     return linked, remaining
+
+
+def attendance_table(course):
+    """Return (header, rows) with a row per student and a column per class day.
+
+    Polls on the same day count as one class. Days when nobody checked in at all are
+    left out, since the class most likely didn't use the poll.
+    """
+    polls = {}
+    for pk, starts in course.attendancepoll_set.filter(checkin__isnull=False).values_list("pk", "starts").distinct():
+        polls[pk] = starts.astimezone(CLASS_TIME_ZONE).date()
+    days = sorted(set(polls.values()))
+
+    present = {}
+    for entry_id, poll_id in course.roster.filter(checkin__attendance_poll__in=polls).values_list(
+            "pk", "checkin__attendance_poll"):
+        present.setdefault(entry_id, set()).add(polls[poll_id])
+
+    header = list(REQUIRED_COLUMNS) + [day.isoformat() for day in days] + ["Days Present", "Class Days"]
+    rows = []
+    for entry in course.roster.all():
+        attended = present.get(entry.pk, set())
+        rows.append([entry.last_name, entry.first_name, entry.username]
+                    + [1 if day in attended else 0 for day in days] + [len(attended), len(days)])
+    return header, rows
 
 
 def find_matches(course, GWID, email_handle):

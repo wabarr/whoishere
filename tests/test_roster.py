@@ -239,6 +239,41 @@ class InstructorTests(RosterTestCase):
         response = self.client.post(self.url, {"confirm": "1", "csv_text": text}, follow=True)
         self.assertContains(response, "Linked 0 earlier check-ins, 3 still need review.")
 
+    def test_attendance_export(self):
+        def poll_at(*when):
+            return AttendancePoll.objects.create(course=self.course, starts=datetime.datetime(*when, tzinfo=datetime.timezone.utc))
+        def add(poll, entry):
+            Checkin.objects.create(attendance_poll=poll, roster_entry=entry)
+        self.sam.first_name = "Sám"
+        self.sam.save()
+        #late evening in New York on Jan 10 is already Jan 11 in UTC
+        first, evening, second, unused = poll_at(2050, 1, 10, 15), poll_at(2050, 1, 11, 2), poll_at(2050, 1, 12, 15), poll_at(2050, 1, 13, 15)
+        add(first, self.maria)
+        add(evening, self.maria)
+        add(evening, self.sam)
+        add(second, self.maria)
+        add(second, None)
+        other = Course.objects.create(semester="Fall", year=2050, course_number=7000)
+        add(self.open_poll(other), RosterEntry.objects.create(course=other, first_name="Not", last_name="Here", username="nhere"))
+
+        url = reverse("attendance-export", args=[self.course.pk])
+        response = self.client.get(url)
+        self.assertIn("attendance-ANTH-7000-Spring-2050.csv", response["Content-Disposition"])
+        self.assertEqual(response.content.decode("utf-8-sig").splitlines(), [
+            "Last Name,First Name,Username,2050-01-10,2050-01-12,Days Present,Class Days",
+            "Example,Maria,G11111111,1,1,2,2",
+            "Sample,Sám,ssample,1,0,1,2",
+        ])
+        page = self.client.get(reverse("roster-list") + "?all")
+        course = page.context["object_list"].get(pk=self.course.pk)
+        self.assertEqual((course.student_count, course.review_count), (2, 1))
+        self.assertContains(page, "1 check-in to review, not included")
+
+        self.assertEqual(self.client_class().get(url).status_code, 302)
+        student = self.client_class()
+        student.force_login(get_user_model().objects.create_user("student"))
+        self.assertEqual(student.get(url).status_code, 403)
+
     def test_bad_file(self):
         self.assertContains(self.preview("a,b\n1,2\n"), "missing these columns")
 

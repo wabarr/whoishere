@@ -1,14 +1,16 @@
 from whoishere.models import Checkin, AttendancePoll, Course, RosterEntry, GWID_validator
-from whoishere.roster import (RosterError, apply_import, find_matches, normalize_identifier,
+from whoishere.roster import (RosterError, apply_import, attendance_table, find_matches, normalize_identifier,
                               parse_roster, plan_import)
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Exists, OuterRef
+from django.db.models import Count, Exists, OuterRef, Q
+from django.http import HttpResponse
 from django.views import View
 from django.utils.functional import cached_property
 from django.utils.timezone import now
 from django.views.generic.edit import CreateView
 from django.views.generic import TemplateView, ListView
 from django import forms
+import csv
 import datetime
 import qrcode
 import qrcode.image.svg
@@ -243,7 +245,11 @@ class RosterList(PermissionRequiredMixin, ListView):
     permission_required = "whoishere.add_attendancepoll"
 
     def get_queryset(self):
-        courses = Course.objects.annotate(student_count=Count("roster")).order_by("-year", "semester", "course_number")
+        courses = Course.objects.annotate(
+            student_count=Count("roster", distinct=True),
+            review_count=Count("attendancepoll__checkin", distinct=True,
+                               filter=Q(attendancepoll__checkin__roster_entry=None)),
+        ).order_by("-year", "semester", "course_number")
         if self.show_all:
             return courses
         return courses.filter(Exists(Checkin.objects.filter(
@@ -311,6 +317,22 @@ class RosterUploadView(PermissionRequiredMixin, View):
                     return redirect("roster-list")
                 context.update(rows=rows, problems=problems, plan=plan_import(course, rows), csv_text=text)
         return render(request, self.template_name, context)
+
+class AttendanceExportView(PermissionRequiredMixin, View):
+    """Download a course's attendance as a CSV"""
+    permission_required = "whoishere.add_attendancepoll"
+
+    def get(self, request, pk):
+        course = get_object_or_404(Course, pk=pk)
+        header, rows = attendance_table(course)
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = 'attachment; filename="attendance-{}-{}-{}-{}.csv"'.format(
+            course.subject_code, course.course_number, course.semester, course.year)
+        response.write("\ufeff") #so that Excel reads accented names correctly
+        writer = csv.writer(response)
+        writer.writerow(header)
+        writer.writerows(rows)
+        return response
 
 #apply directly to the function based login view
 @login_not_required
