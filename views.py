@@ -5,9 +5,11 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count, Exists, OuterRef
 from django.views import View
 from django.utils.functional import cached_property
+from django.utils.timezone import now
 from django.views.generic.edit import CreateView
 from django.views.generic import TemplateView, ListView
 from django import forms
+import datetime
 import qrcode
 import qrcode.image.svg
 from django.urls import reverse
@@ -240,10 +242,20 @@ class RosterList(PermissionRequiredMixin, ListView):
     permission_required = "whoishere.add_attendancepoll"
 
     def get_queryset(self):
-        return Course.objects.annotate(student_count=Count("roster")).order_by("-year", "semester", "course_number")
+        courses = Course.objects.annotate(student_count=Count("roster")).order_by("-year", "semester", "course_number")
+        if self.show_all:
+            return courses
+        return courses.filter(Exists(Checkin.objects.filter(
+            attendance_poll__course=OuterRef("pk"), timestamp__gte=now() - datetime.timedelta(days=365))))
+
+    @property
+    def show_all(self):
+        #new courses have no checkins yet, so there has to be a way to reach them
+        return "all" in self.request.GET
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
+        context["show_all"] = self.show_all
         context["review_count"] = Checkin.objects.filter(
             Exists(RosterEntry.objects.filter(course=OuterRef("attendance_poll__course"))), roster_entry=None).count()
         return context

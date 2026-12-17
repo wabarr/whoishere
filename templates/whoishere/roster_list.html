@@ -15,8 +15,13 @@
                 <td><a href="{% url 'roster-upload' course.pk %}">Upload roster</a></td>
             </tr>
         {% empty %}
-            <tr><td colspan="3">There are no courses yet.</td></tr>
+            <tr><td colspan="3">{% if show_all %}There are no courses yet.{% else %}No courses have had a check-in in the last year.{% endif %}</td></tr>
         {% endfor %}
         </tbody>
     </table>
+    {% if show_all %}
+        <p><a href="{% url 'roster-list' %}">Show only courses with a check-in in the last year</a></p>
+    {% else %}
+        <p>Showing courses with a check-in in the last year. Setting up a new course? <a href="{% url 'roster-list' %}?all">Show all courses</a></p>
+    {% endif %}
 {% endblock %}
