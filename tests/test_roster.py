@@ -170,16 +170,12 @@ class InstructorTests(RosterTestCase):
             self.assertEqual(self.client_class().post(url).status_code, 302)
             self.assertEqual(self.client.get(url).status_code, 200)
 
-    def test_list_only_has_courses_with_recent_checkins(self):
-        old, new = (Course.objects.create(semester="Fall", year=2050, course_number=7000, nickname=n) for n in ("old", "new"))
-        for course, days in ((self.course, 364), (self.course, 1), (old, 366)):
-            checkin = Checkin.objects.create(attendance_poll=self.open_poll(course))
-            Checkin.objects.filter(pk=checkin.pk).update(timestamp=now() - datetime.timedelta(days=days))
+    def test_list_only_has_active_courses(self):
+        old = Course.objects.create(semester="Fall", year=2049, course_number=7000, is_active=False)
+        new = Course.objects.create(semester="Fall", year=2050, course_number=7000)
         url = reverse("roster-list")
-        recent = list(self.client.get(url).context["object_list"])
-        self.assertEqual(recent, [self.course])
-        self.assertEqual(recent[0].student_count, 2)
-        self.assertEqual(set(self.client.get(url + "?all").context["object_list"]), {self.course, old, new})
+        self.assertEqual(set(self.client.get(url).context["object_list"]), {self.course, new})
+        self.assertEqual(set(self.client.get(url + "?all").context["object_list"]), {self.course, new, old})
 
     def test_preview_saves_nothing(self):
         response = self.preview(ROSTER + "Ann,Other,aother\n")

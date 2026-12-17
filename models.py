@@ -18,6 +18,7 @@ class Course(models.Model):
     subject_code = models.CharField(default='ANTH', max_length=4, null=False, blank=False, choices=[("ANTH", "ANTH"), ("HOMP", "HOMP")])
     course_number = models.PositiveIntegerField(validators=[MinValueValidator(1001), MaxValueValidator(7000)])
     nickname = models.CharField(null=True, blank=True, max_length=50, help_text="a shorthand way to refer to the course")
+    is_active = models.BooleanField("active", default=True, help_text="Untick when the course is over. New polls can only be created for active courses.")
     def __str__(self):
         return "{} - {} {} ({}{})".format(self.nickname, self.subject_code, self.course_number, self.semester[0:1], str(self.year)[2:4])
 

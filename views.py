@@ -6,17 +6,14 @@ from django.db.models import Count, Exists, OuterRef, Q
 from django.http import HttpResponse
 from django.views import View
 from django.utils.functional import cached_property
-from django.utils.timezone import now
 from django.views.generic.edit import CreateView
 from django.views.generic import TemplateView, ListView
 from django import forms
 import csv
-import datetime
 import qrcode
 import qrcode.image.svg
 from django.urls import reverse
 from django.core.exceptions import ValidationError, ObjectDoesNotExist
-from django.forms import modelform_factory
 from django.contrib.auth.forms import AuthenticationForm
 from django.shortcuts import get_object_or_404, redirect, render
 from django.contrib.auth.decorators import login_not_required
@@ -228,11 +225,20 @@ class AttendancePollList(PermissionRequiredMixin, ListView):
         context["active_poll_count"] = count
         return context
 
+class AttendancePollForm(forms.ModelForm):
+    class Meta:
+        model = AttendancePoll
+        fields = ["course", "starts", "expires"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["course"].queryset = Course.objects.filter(is_active=True)
+
 class AttendancePollCreate(PermissionRequiredMixin, CreateView):
     model = AttendancePoll
     success_url = "/attendance-polls"
     permission_required = "whoishere.add_attendancepoll"
-    form_class = modelform_factory(model=AttendancePoll, fields=["course", "starts", "expires"])
+    form_class = AttendancePollForm
 
 class CheckinList(PermissionRequiredMixin, ListView):
     template_name = "whoishere/checkin_list.html"
@@ -252,12 +258,11 @@ class RosterList(PermissionRequiredMixin, ListView):
         ).order_by("-year", "semester", "course_number")
         if self.show_all:
             return courses
-        return courses.filter(Exists(Checkin.objects.filter(
-            attendance_poll__course=OuterRef("pk"), timestamp__gte=now() - datetime.timedelta(days=365))))
+        return courses.filter(is_active=True)
 
     @property
     def show_all(self):
-        #new courses have no checkins yet, so there has to be a way to reach them
+        #old rosters and attendance exports are still reachable this way
         return "all" in self.request.GET
 
     def get_context_data(self, **kwargs):

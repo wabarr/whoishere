@@ -1,10 +1,14 @@
 from django.contrib import admin
 from whoishere.models import Course, Checkin, AttendancePoll, RosterEntry
 import csv
+from django.db.models import Q
 from django.http import HttpResponse
 
 class CourseAdmin(admin.ModelAdmin):
-    fields = ["nickname", "instructor", "semester", "year", "subject_code", "course_number"]
+    fields = ["nickname", "instructor", "semester", "year", "subject_code", "course_number", "is_active"]
+    list_display = ["__str__", "is_active"]
+    list_editable = ["is_active"]
+    list_filter = ["is_active"]
 
 
 class RosterStatusFilter(admin.SimpleListFilter):
@@ -66,6 +70,14 @@ class CheckinAdmin(admin.ModelAdmin):
 class AttendanceCheckAdmin(admin.ModelAdmin):
     fields = ["slug", "course", "starts", "expires"]
     readonly_fields = ["slug"]
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        if "course" in form.base_fields:
+            #an existing poll keeps its own course as a choice, even if that course is now inactive
+            courses = Q(is_active=True) | Q(pk=obj.course_id if obj else None)
+            form.base_fields["course"].queryset = Course.objects.filter(courses)
+        return form
 
 class CheckinAdminSite(admin.AdminSite):
     site_header = "Checkin administration"
