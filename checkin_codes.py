@@ -36,6 +36,15 @@ def normalize_code(typed):
     return "".join((typed or "").split()).upper()
 
 
+def polls_for_code(typed):
+    """The open polls whose current or previous code is the one typed"""
+    from django.utils.timezone import now
+    from whoishere.models import AttendancePoll
+
+    return [poll for poll in AttendancePoll.objects.filter(starts__lt=now(), expires__gt=now())
+            if is_valid_code(poll, typed)]
+
+
 def is_valid_code(poll, typed):
     typed = normalize_code(typed)
     if len(typed) != CODE_LENGTH:

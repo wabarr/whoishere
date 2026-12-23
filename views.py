@@ -5,7 +5,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count, Exists, OuterRef, Q
 from django.http import HttpResponse, JsonResponse
 from urllib.parse import urlencode
-from whoishere.checkin_codes import code_for, is_valid_code, seconds_until_next_code
+from whoishere.checkin_codes import code_for, is_valid_code, polls_for_code, seconds_until_next_code
 from django.views import View
 from django.utils.functional import cached_property
 from django.views.generic.edit import CreateView
@@ -48,8 +48,12 @@ def current_qr(request, poll):
     #use reverse to get the URL, then build the full url with domain
     URL = request.build_absolute_uri(reverse("checkin-view", args=(poll.slug,)))
     code = code_for(poll)
+    home = request.build_absolute_uri(reverse("splash"))
     return {
         "URL": URL,
+        "home_url": home,
+        #what students type: browsers add https:// and the slash themselves
+        "home_address": home.split("://", 1)[-1].rstrip("/"),
         "code": code,
         "svg": qr_svg("{}?{}".format(URL, urlencode({"code": code}))),
         "seconds_left": seconds_until_next_code(),
@@ -150,6 +154,12 @@ class CheckinModelForm(forms.ModelForm):
             raise ValidationError(ALREADY_CHECKED_IN)
         return cleaned_data
 
+def verified_redirect(request, poll):
+    """Remember that this browser had a valid code for poll, and go to its check-in form"""
+    request.session["verified_polls"] = request.session.get("verified_polls", [])[-9:] + [poll.pk]
+    #the address doesn't have the code in it, so reloading the page doesn't need it
+    return redirect("checkin-view", slug=poll.slug)
+
 @method_decorator(login_not_required, name='dispatch')
 class CheckinView(CreateView):
     model = Checkin
@@ -168,10 +178,9 @@ class CheckinView(CreateView):
             typed = request.GET.get("code")
             if typed is None or not is_valid_code(self.poll, typed):
                 return render(request, "whoishere/checkin_code.html",
-                              {"pollObject": self.poll, "code_error": typed is not None})
-            request.session["verified_polls"] = request.session.get("verified_polls", [])[-9:] + [self.poll.pk]
-            #drop the code from the address, so reloading the page doesn't need it
-            return redirect("checkin-view", slug=self.poll.slug)
+                              {"pollObject": self.poll, "code_error": typed is not None and
+                               "That code has expired or isn't right. Scan the QR code again, or type the code that's on the screen now."})
+            return verified_redirect(request, self.poll)
         return super().dispatch(request, *args, **kwargs)
 
     def get_form_kwargs(self):
@@ -236,7 +245,22 @@ class UndoCheckinView(View):
 
 @method_decorator(login_not_required, name='dispatch')
 class SplashView(TemplateView):
+    """The site's home page, where students type the code from the instructor's screen"""
     template_name = "whoishere/splash.html"
+
+    def get(self, request, *args, **kwargs):
+        typed = request.GET.get("code")
+        if typed is None:
+            return super().get(request, *args, **kwargs)
+        polls = polls_for_code(typed)
+        if len(polls) == 1:
+            return verified_redirect(request, polls[0])
+        if polls:
+            #two open polls happen to have the same code right now
+            code_error = "Two classes have that code right now. Wait for the next code and type that one."
+        else:
+            code_error = "That code has expired or isn't right. Type the code that's on the screen now."
+        return self.render_to_response(self.get_context_data(code_error=code_error, **kwargs))
 
 class AttendancePollList(PermissionRequiredMixin, ListView):
     template_name = "whoishere/attendancepoll_list.html"

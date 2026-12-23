@@ -100,6 +100,48 @@ class CheckinWithCodeTests(TestCase):
 
 
 @override_settings(ROOT_URLCONF="whoishere.urls")
+class HomePageCodeTests(TestCase):
+    def setUp(self):
+        self.course = Course.objects.create(semester="Spring", year=2050, course_number=7000)
+        self.poll = self.open_poll()
+
+    def open_poll(self, **times):
+        times.setdefault("starts", now() - datetime.timedelta(minutes=1))
+        return AttendancePoll.objects.create(course=self.course, **times)
+
+    def test_home_page_asks_for_the_code(self):
+        self.assertContains(self.client.get("/"), "Code on the screen")
+
+    def test_code_goes_to_its_poll(self):
+        self.open_poll()
+        with at_step(1000):
+            response = self.client.get("/", {"code": code_for(self.poll, 999).lower()})
+        url = reverse("checkin-view", args=[self.poll.slug])
+        self.assertRedirects(response, url)
+        self.assertContains(self.client.get(url), "Email handle")
+
+    def test_wrong_or_expired_code(self):
+        with at_step(1000):
+            old = code_for(self.poll, 998)
+            for typed in ("AAAA", old, ""):
+                self.assertContains(self.client.get("/", {"code": typed}), "expired or isn")
+        self.assertNotIn("verified_polls", self.client.session)
+
+    def test_closed_and_future_polls_are_not_found(self):
+        closed = self.open_poll(starts=now() - datetime.timedelta(hours=2), expires=now() - datetime.timedelta(hours=1))
+        future = self.open_poll(starts=now() + datetime.timedelta(hours=1))
+        for poll in (closed, future):
+            self.assertContains(self.client.get("/", {"code": code_for(poll)}), "expired or isn")
+
+    def test_two_polls_with_the_same_code(self):
+        self.open_poll()
+        with mock.patch("whoishere.checkin_codes.is_valid_code", return_value=True):
+            response = self.client.get("/", {"code": "ABCD"})
+        self.assertContains(response, "Wait for the next code")
+        self.assertNotIn("verified_polls", self.client.session)
+
+
+@override_settings(ROOT_URLCONF="whoishere.urls")
 class QRPageTests(TestCase):
     def setUp(self):
         self.poll = AttendancePoll.objects.create(course=Course.objects.create(semester="Spring", year=2050, course_number=7000))
@@ -112,6 +154,7 @@ class QRPageTests(TestCase):
             data = self.client.get(self.current).json()
         code = code_for(self.poll, 1000)
         self.assertContains(page, code)
+        self.assertContains(page, '<a href="http://testserver/">testserver</a>')
         self.assertEqual(data["code"], code)
         self.assertIn("<svg", data["svg"])
         self.assertAlmostEqual(data["seconds_left"], CODE_PERIOD - 3.5)
