@@ -6,18 +6,54 @@
             <h3>Check in for {{ object.course }} on {{ object.starts | date }}</h3>
         </div>
     </div>
-    <div class="row">
-        <div class="col">
+    <style>
+        /* keep the QR and the code on one screen, side by side when there's room */
+        #qr svg { height: 75vh; width: auto; max-width: 100%; }
+    </style>
+    <div class="row align-items-center">
+        <div class="col-md-7" id="qr">
             {{ svg | safe }}
         </div>
-    </div>
-
-    <div class="row">
-        <div class="col">
-            <h3><a href="{{ URL }}"/> {{ URL }}</h3>
+        <div class="col-md-5">
+            <p style="margin-bottom: 0;">Or go to</p>
+            <h4><a href="{{ URL }}">{{ URL }}</a></h4>
+            <p style="margin: 1.5rem 0 0;">and type the code</p>
+            <p style="font-size: 5rem; line-height: 1.1; margin-bottom: 0;"><strong id="code" style="letter-spacing: 0.15em;">{{ code }}</strong></p>
+            <p class="text-muted"><span id="countdown"></span></p>
         </div>
     </div>
 
+    <script>
+        (function () {
+            var dataUrl = "{% url 'qr-current' object.slug %}";
+            var nextChange = Date.now() + {{ seconds_left|floatformat:3|stringformat:"s" }} * 1000;
 
+            function showCountdown() {
+                var seconds = Math.max(0, Math.ceil((nextChange - Date.now()) / 1000));
+                document.getElementById("countdown").textContent = "New code in " + seconds + "s";
+            }
 
+            function refresh() {
+                fetch(dataUrl, {cache: "no-store", credentials: "same-origin"})
+                    .then(function (response) {
+                        if (!response.ok) { throw new Error(response.status); }
+                        return response.json();
+                    })
+                    .then(function (data) {
+                        document.getElementById("qr").innerHTML = data.svg;
+                        document.getElementById("code").textContent = data.code;
+                        nextChange = Date.now() + data.seconds_left * 1000;
+                        //wait until just after the code changes on the server
+                        setTimeout(refresh, data.seconds_left * 1000 + 300);
+                    })
+                    .catch(function () {
+                        document.getElementById("countdown").textContent = "Can't get a new code. Retrying...";
+                        setTimeout(refresh, 2000);
+                    });
+            }
+
+            setInterval(showCountdown, 250);
+            setTimeout(refresh, Math.max(0, nextChange - Date.now()) + 300);
+        })();
+    </script>
 {% endblock %}

@@ -8,8 +8,14 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils.timezone import now
 
+from whoishere.checkin_codes import code_for
 from whoishere.models import AttendancePoll, Checkin, Course, RosterEntry
 from whoishere.roster import RosterError, normalize_identifier, parse_roster
+
+def scan(client, poll):
+    """Do what scanning the QR code does: open the check-in page with the current code"""
+    client.get(reverse("checkin-view", args=[poll.slug]), {"code": code_for(poll)})
+
 
 #all students here are made up
 ROSTER = "First Name,Last Name,Username\nMaria,Example,G11111111\nSam,Sample,ssample\n"
@@ -66,7 +72,9 @@ class RosterTestCase(TestCase):
 
     def check_in(self, GWID, handle, poll=None, client=None, **extra):
         poll = poll or self.poll
-        return (client or self.client).post(reverse("checkin-view", args=[poll.slug]),
+        client = client or self.client
+        scan(client, poll)
+        return client.post(reverse("checkin-view", args=[poll.slug]),
                                             {"GWID": GWID, "gw_email_handle": handle, **extra})
 
 
@@ -128,6 +136,7 @@ class CheckinTests(RosterTestCase):
 
     def test_course_without_a_roster(self):
         poll = self.open_poll(Course.objects.create(semester="Fall", year=2050, course_number=7000))
+        scan(self.client, poll)
         page = self.client.get(reverse("checkin-view", args=[poll.slug]))
         self.assertContains(page, "First Name")
         self.assertNotContains(page, "Still not working")
@@ -183,7 +192,7 @@ class InstructorTests(RosterTestCase):
         self.assertEqual(self.course.roster.count(), 2)
 
     def test_reupload_keeps_links(self):
-        self.client_class().post(reverse("checkin-view", args=[self.poll.slug]), {"GWID": "G22222222", "gw_email_handle": "ssample"})
+        self.check_in("G22222222", "ssample", client=self.client_class())
         #Sam is now listed by GWID, and Maria isn't in the file
         text = "First Name,Last Name,Username\nSam,Sample,G22222222\nAnn,Other,aother\n"
         plan = self.preview(text).context["plan"]

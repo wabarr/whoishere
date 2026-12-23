@@ -1,0 +1,21 @@
+{% extends 'whoishere/base.html' %}
+
+{% block content %}
+    <div class="row firstrow">
+        <div class="col">
+            <h3>Checking in for {{ pollObject.course }} on {{ pollObject.starts | date }}</h3>
+            {% if code_error %}
+                <ul class="errorlist"><li>That code has expired or isn't right. Scan the QR code again, or type the code that's on the screen now.</li></ul>
+            {% else %}
+                <p>Scan the QR code on the screen, or type the code shown with it.</p>
+            {% endif %}
+            <form method="get">
+                <label for="id_code">Code on the screen</label>
+                <div><input type="text" name="code" id="id_code" maxlength="10" required autofocus
+                            autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false"
+                            style="text-transform: uppercase; letter-spacing: 0.2em;"></div>
+                <div style="padding-top:15px;"><input type="submit" value="Continue"></div>
+            </form>
+        </div>
+    </div>
+{% endblock %}

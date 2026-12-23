@@ -3,7 +3,9 @@ from whoishere.roster import (RosterError, apply_import, attendance_table, find_
                               parse_roster, plan_import)
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Exists, OuterRef, Q
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
+from urllib.parse import urlencode
+from whoishere.checkin_codes import code_for, is_valid_code, seconds_until_next_code
 from django.views import View
 from django.utils.functional import cached_property
 from django.views.generic.edit import CreateView
@@ -29,36 +31,49 @@ from django.contrib import messages
 #    URL = forms.URLField(label="URL", max_length=500)
 
 
+def qr_svg(data):
+    qr = qrcode.QRCode(
+        version=1,
+        error_correction=qrcode.constants.ERROR_CORRECT_L,
+        box_size=50,
+        border=4,
+    )
+    qr.add_data(data)
+    qr.make(fit=True)
+    img = qr.make_image(image_factory=qrcode.image.svg.SvgPathImage)
+    return img.to_string(encoding='unicode')
+
+def current_qr(request, poll):
+    """What the QR page shows right now"""
+    #use reverse to get the URL, then build the full url with domain
+    URL = request.build_absolute_uri(reverse("checkin-view", args=(poll.slug,)))
+    code = code_for(poll)
+    return {
+        "URL": URL,
+        "code": code,
+        "svg": qr_svg("{}?{}".format(URL, urlencode({"code": code}))),
+        "seconds_left": seconds_until_next_code(),
+    }
+
 class QRView(PermissionRequiredMixin, TemplateView):
     template_name = "whoishere/qr.html"
     permission_required = "whoishere.add_attendancepoll"
 
     def get_context_data(self, *args, **kwargs):
         context = super(QRView, self).get_context_data(*args, **kwargs)
-        ## create QR code
-        qr = qrcode.QRCode(
-            version=1,
-            error_correction=qrcode.constants.ERROR_CORRECT_L,
-            box_size=50,
-            border=4,
-        )
-        #use reverse to get the URL, then build the full url with domain
-        URL = self.request.build_absolute_uri(reverse("checkin-view", args=(self.kwargs["slug"],)))
-        context["URL"] = URL
-
-        qr.add_data(URL)
-        qr.make(fit=True)
-        img = qr.make_image(image_factory=qrcode.image.svg.SvgPathImage)
-        context["svg"] = img.to_string(encoding='unicode')
-
-        #get the AttendancePoll object so you can dislay it on the QR template
-        try:
-            ob=AttendancePoll.objects.get(slug=self.kwargs["slug"])
-            context["object"] = ob
-        except ObjectDoesNotExist:
-            pass
-
+        poll = get_object_or_404(AttendancePoll, slug=self.kwargs["slug"])
+        context["object"] = poll
+        context.update(current_qr(self.request, poll))
         return context
+
+class QRCurrentView(PermissionRequiredMixin, View):
+    """The current QR code and check-in code, which the QR page fetches as they change"""
+    permission_required = "whoishere.add_attendancepoll"
+
+    def get(self, request, slug):
+        response = JsonResponse(current_qr(request, get_object_or_404(AttendancePoll, slug=slug)))
+        response["Cache-Control"] = "no-store"
+        return response
 
 ALREADY_CHECKED_IN = "That student is already checked in for this attendance poll."
 
@@ -145,6 +160,19 @@ class CheckinView(CreateView):
     @cached_property
     def poll(self):
         return get_object_or_404(AttendancePoll, slug=self.kwargs["slug"])
+
+    def dispatch(self, request, *args, **kwargs):
+        #students prove they're in the room with the code on the instructor's screen.
+        #A closed poll skips this, so the form can say the poll isn't open.
+        if self.poll.is_active() and self.poll.pk not in request.session.get("verified_polls", []):
+            typed = request.GET.get("code")
+            if typed is None or not is_valid_code(self.poll, typed):
+                return render(request, "whoishere/checkin_code.html",
+                              {"pollObject": self.poll, "code_error": typed is not None})
+            request.session["verified_polls"] = request.session.get("verified_polls", [])[-9:] + [self.poll.pk]
+            #drop the code from the address, so reloading the page doesn't need it
+            return redirect("checkin-view", slug=self.poll.slug)
+        return super().dispatch(request, *args, **kwargs)
 
     def get_form_kwargs(self):
         return {**super().get_form_kwargs(), "poll": self.poll}
